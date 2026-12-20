@@ -1,0 +1,50 @@
+name: بناء تطبيق مسابقة البكالوريا (APK)
+
+on:
+  push:
+    paths:
+      - 'android/bac-quiz/**'
+      - '.github/workflows/android-bac-quiz.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android/bac-quiz
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Collect APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/bac-quiz.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bac-quiz-apk
+          path: bac-quiz.apk
+
+      - name: Publish APK as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "bac-quiz-build-${{ github.run_number }}" "$GITHUB_WORKSPACE/bac-quiz.apk" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "مسابقة البكالوريا — تطبيق Android (بناء ${{ github.run_number }})" \
+            --notes "ملف التثبيت: bac-quiz.apk — يعمل دون إنترنت. حمّله من الهاتف ثم ثبّته."
