@@ -19,6 +19,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Decrypt signing key
+        env:
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_SIGNING_PASSWORD" ]; then
+            echo "::error::السر ANDROID_SIGNING_PASSWORD غير موجود. أضفه من Settings > Secrets and variables > Actions ثم أعد التشغيل."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+            -in signing/bacquiz-release.p12.enc -out "$RUNNER_TEMP/release.p12" \
+            -pass env:ANDROID_SIGNING_PASSWORD
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -28,11 +41,22 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Build APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build signed APK
+        env:
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
 
-      - name: Collect APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/bac-quiz.apk"
+      - name: Verify signature
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee certs.txt
+          grep -qi "be119fe298197da6ef1922632cd0638764ca20e140912b5b27570a02ce11018c" certs.txt \
+            || { echo "::error::APK is not signed with the fixed release key"; exit 1; }
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/bac-quiz.apk"
+
+      - name: Remove decrypted key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -43,8 +67,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "bac-quiz-build-${{ github.run_number }}" "$GITHUB_WORKSPACE/bac-quiz.apk" \
+          gh release create "bac-quiz-build-${{ github.run_number }}-${{ github.run_attempt }}" "$GITHUB_WORKSPACE/bac-quiz.apk" \
             --target "${{ github.sha }}" \
             --prerelease \
             --title "مسابقة البكالوريا — تطبيق Android (بناء ${{ github.run_number }})" \
-            --notes "ملف التثبيت: bac-quiz.apk — يعمل دون إنترنت. حمّله من الهاتف ثم ثبّته."
+            --notes "ملف التثبيت: bac-quiz.apk — يعمل دون إنترنت، وموقّع بمفتاح ثابت فتُثبَّت التحديثات فوق النسخة السابقة مباشرة."

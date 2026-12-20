@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+// التوقيع الثابت: يمرّره سير العمل في GitHub Actions بعد فك تشفير المفتاح
+def ksPath = System.getenv('ANDROID_KEYSTORE_PATH')
+def ksPassword = System.getenv('ANDROID_SIGNING_PASSWORD')
+def hasReleaseKey = ksPath && ksPassword && file(ksPath).exists()
+
 android {
     namespace 'dz.hamza.bacquiz'
     compileSdk 34
@@ -10,12 +15,29 @@ android {
         applicationId 'dz.hamza.bacquiz'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        // يزيد تلقائيًا مع كل بناء حتى يقبل الهاتف التحديث
+        versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+        versionName '1.1'
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(ksPath)
+                storeType 'pkcs12'
+                storePassword ksPassword
+                keyAlias 'bacquiz'
+                keyPassword ksPassword
+            }
+        }
     }
 
     buildTypes {
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            // دون المفتاح (بناء محلي) يُوقَّع بمفتاح debug؛ سير العمل يرفض نشر ذلك
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
     }
 
     compileOptions {
